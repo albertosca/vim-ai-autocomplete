@@ -7,6 +7,31 @@ local HL_GROUP = 'VimAiAutocompleteRedundant'
 local pending_ns = vim.api.nvim_create_namespace('vim_ai_autocomplete_pending')
 local PENDING_MARKER = '…'
 
+-- A buffer edit driven by `:normal!`, `nvim_buf_set_lines()` or any other
+-- API call (an automation/RPC driver, another plugin) fires none of
+-- CursorMovedI, InsertLeavePre, TextChanged or TextChangedI -- confirmed by
+-- probing both real Vim binaries and Neovim. Only nvim_buf_attach's
+-- on_lines observes every buffer mutation regardless of source, which is
+-- why the anchor-line invalidation below listens there instead.
+local attached_bufs = {}
+
+local function ensure_attached(bufnr)
+  if attached_bufs[bufnr] then
+    return
+  end
+  attached_bufs[bufnr] = true
+  vim.api.nvim_buf_attach(bufnr, false, {
+    on_lines = function()
+      if M.is_visible() then
+        M.clear_suggestion()
+      end
+    end,
+    on_detach = function(_, detached_bufnr)
+      attached_bufs[detached_bufnr] = nil
+    end,
+  })
+end
+
 local state = {
   suggestion = {},
   lnum = 0,
@@ -41,6 +66,7 @@ function M.show_suggestion(lines, redundant_after)
   if #lines == 0 then
     return
   end
+  ensure_attached(vim.api.nvim_get_current_buf())
   redundant_after = redundant_after or 0
   local lnum0 = vim.fn.line('.') - 1 -- extmarks are 0-indexed
   local col0 = vim.fn.col('.') - 1

@@ -892,6 +892,24 @@ function! s:EnsureRedundantPropType() abort
   endif
 endfunction
 
+function! s:OnBufferLines(bufnr, start, end, added, changes) abort
+  if !empty(s:current_suggestion)
+    call vim_ai_autocomplete#ClearSuggestion()
+  endif
+endfunction
+
+" A buffer edit driven by `:normal!`, setline()/deletebufline() or any other
+" scripted mutation (an automation/RPC driver, another plugin) fires neither
+" CursorMovedI nor InsertLeavePre -- confirmed by probing both real Vim
+" binaries. listener_add() is the one mechanism that observes every buffer
+" mutation regardless of source, which is why the anchor-line invalidation
+" listens there instead. One listener per buffer (buffer-local guard).
+function! s:EnsureListener() abort
+  if !exists('b:vim_ai_autocomplete_listener_id')
+    let b:vim_ai_autocomplete_listener_id = listener_add(function('s:OnBufferLines'))
+  endif
+endfunction
+
 " redundant_after (optional, defaults to 0): how many characters from the
 " START of the real text AFTER the cursor must be DISCARDED (not preserved)
 " on accept -- see CountRedundantAfterChars(). Used when the suggestion already
@@ -904,6 +922,7 @@ function! vim_ai_autocomplete#ShowSuggestion(lines, ...) abort
   if empty(a:lines)
     return
   endif
+  call s:EnsureListener()
   call s:EnsurePropType()
   " never add an inline prop with empty text: Vim stores it as a control
   " byte (prop_list shows 'text': '^D') and renders it as three U+FFFD --

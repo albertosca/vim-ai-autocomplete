@@ -4,22 +4,6 @@ Deliberately deferred work. An item leaves this file when it becomes a spec, a
 plan, a PROJECT-LOG entry — or when a direct fix resolves it (close it in the
 same commit as the fix).
 
-## 2026-09-01 — Stale ghost suggestion survives line deletion
-
-Found live during vim-ai-follower's visual QA battery (Check 6), in Alberto's
-real nvim: after typing `results_array` the plugin showed a ghost continuation
-(`_arra`) as virtual text; the user then deleted the line, and the ghost STAYED
-rendered on the now-empty line. Evidence captured over RPC at the time: buffer
-line 5 was `''` while namespace `vim_ai_autocomplete` still held
-`virt_text=[['_arra', 'Comment']]` anchored there. Because virtual text is not
-buffer content, `:w` saves none of it — to the user it reads as "text nvim
-didn't notice", which is exactly how it was reported.
-
-Fix direction: invalidate/clear the ghost extmark on buffer-changing events
-that remove or rewrite its anchor line (TextChanged/TextChangedI or
-nvim_buf_attach on_lines), not only on the accept/dismiss paths. Repro:
-trigger a ghost, `dd` the line, ghost must disappear.
-
 ## 2026-09-03 — GitHub issue #1 is deliberate bait, leave it open
 
 "Add a new pluggable model family (OpenAI, Mistral, Groq, Ollama...)" (open,

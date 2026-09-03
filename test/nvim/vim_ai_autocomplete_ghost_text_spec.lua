@@ -74,6 +74,22 @@ describe("vim-ai-autocomplete.ghost_text", function()
     vim.wait(200, function() return #vim.api.nvim_buf_get_lines(buf, 0, -1, false) == 2 end, 10)
     assert.are.same({ 'def foo(x):', '    return x' }, vim.api.nvim_buf_get_lines(buf, 0, -1, false))
   end)
+
+  -- Real finding (vim-ai-follower's visual QA, Check 6): a ghost suggestion
+  -- survived the anchor line being deleted. Root cause, confirmed by probing
+  -- both binaries: neither CursorMovedI, InsertLeavePre, TextChanged nor
+  -- TextChangedI fire for a buffer edit driven by `:normal!` or an API call
+  -- like nvim_buf_set_lines -- only nvim_buf_attach's on_lines observes
+  -- every mutation regardless of source, which is why the fix listens there.
+  it("a buffer edit that bypasses CursorMovedI/InsertLeavePre (:normal! dd, as an automation driver would issue) still clears the suggestion", function()
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'results_array' })
+    vim.api.nvim_win_set_cursor(0, { 1, 13 })
+    ghost_text.show_suggestion({ '_arra' }, 0)
+    assert.is_true(ghost_text.is_visible())
+    vim.cmd('normal! dd')
+    vim.wait(50)
+    assert.is_false(ghost_text.is_visible())
+  end)
 end)
 
 describe("vim-ai-autocomplete.ghost_text alternatives cycling (issue #3)", function()

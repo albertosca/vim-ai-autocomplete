@@ -134,6 +134,25 @@ Execute (IT-002i Trigger does NOT invalidate the suggestion when the cursor is s
 After:
   bdelete!
 
+Execute (IT-029 a buffer edit that bypasses CursorMovedI/InsertLeavePre, e.g. :normal! dd as an automation driver would issue, still clears the suggestion):
+  " Real finding (vim-ai-follower's visual QA, Check 6, Neovim side): a
+  " ghost suggestion survived the anchor line being deleted. Confirmed on
+  " both real Vim binaries: neither CursorMovedI, InsertLeavePre nor a
+  " listener_add() callback that has not been flushed fire synchronously
+  " for a :normal!-driven edit -- listener_add() DOES observe it once Vim
+  " reaches its next main-loop checkpoint (listener_flush() here simulates
+  " that checkpoint, which happens automatically in real interactive use).
+  new
+  call setline(1, 'results_array')
+  call cursor(1, 14)
+  call vim_ai_autocomplete#ShowSuggestion(['_arra'])
+  AssertEqual 1, vim_ai_autocomplete#IsVisible(), 'precondition: the suggestion is visible'
+  normal! dd
+  call listener_flush()
+  AssertEqual 0, vim_ai_autocomplete#IsVisible(), 'a buffer edit outside CursorMovedI/InsertLeavePre should still invalidate the suggestion'
+After:
+  bdelete!
+
 Execute (IT-002d Accept through the real <Tab> mapping does not throw E565 (changing the buffer during <expr> evaluation)):
   call vim_ai_autocomplete#SetupTabWrap()
   new
