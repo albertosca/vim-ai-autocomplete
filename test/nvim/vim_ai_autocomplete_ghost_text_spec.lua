@@ -233,3 +233,29 @@ describe("vim-ai-autocomplete.ghost_text pending marker (issue #4)", function()
     assert.is_true(ghost_text.is_visible())
   end)
 end)
+
+describe("vim-ai-autocomplete.ghost_text clearing across buffers", function()
+  -- Mirror of the Vim-side field report (2026-09-10, markdown): the ghost
+  -- stayed on screen for good. There the removal was scoped to a stale line
+  -- number; here the namespace sweep is buffer-wide but always aimed at the
+  -- CURRENT buffer, so a clear that runs with another buffer current wipes
+  -- nothing and empties the state anyway -- after which the `is_visible()`
+  -- guard blocks every later cleanup and the extmark is orphaned forever.
+  it("clears the extmark in the buffer that carries it, not in the current one", function()
+    local ns = vim.api.nvim_create_namespace('vim_ai_autocomplete')
+    local shown_in = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_current_buf(shown_in)
+    vim.api.nvim_buf_set_lines(shown_in, 0, -1, false, { 'alpha' })
+    vim.fn.cursor(1, 1)
+    ghost_text.show_suggestion({ 'ghost' })
+    assert.are.equal(1, #vim.api.nvim_buf_get_extmarks(shown_in, ns, 0, -1, {}))
+
+    local elsewhere = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_current_buf(elsewhere)
+    ghost_text.clear_suggestion()
+
+    assert.are.equal(0, #vim.api.nvim_buf_get_extmarks(shown_in, ns, 0, -1, {}))
+    vim.api.nvim_buf_delete(shown_in, { force = true })
+    vim.api.nvim_buf_delete(elsewhere, { force = true })
+  end)
+end)

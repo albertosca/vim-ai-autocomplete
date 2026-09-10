@@ -55,4 +55,5 @@ augroup vim_ai_autocomplete
         \ | call vim_ai_autocomplete#SetupProviderToggle(vim_ai_autocomplete#ActiveModels())
   autocmd CursorMovedI * call vim_ai_autocomplete#Trigger()
   autocmd InsertLeavePre * call vim_ai_autocomplete#ClearSuggestion()
+        \ | call vim_ai_autocomplete#InvalidateInFlight()
 augroup END

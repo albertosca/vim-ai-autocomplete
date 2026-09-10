@@ -48,14 +48,14 @@ function M.dismiss()
   return ''
 end
 
+-- Buffer-local on purpose: with a filetype rule turning markdown off, a
+-- global-only toggle could never turn it back on there -- the rule would win
+-- again on the very next keystroke. The global variable stays the default
+-- for every buffer that has not answered for itself.
 function M.toggle_auto_trigger()
-  local current = vim.g.vim_ai_autocomplete_auto_trigger
-  if current == nil then
-    current = 1
-  end
-  local new_value = (current ~= 0) and 0 or 1
-  vim.g.vim_ai_autocomplete_auto_trigger = new_value
-  vim.notify('vim-ai-autocomplete: auto-trigger ' .. (new_value == 1 and 'on' or 'off'))
+  local new_value = require('vim-ai-autocomplete').auto_trigger_enabled() and 0 or 1
+  vim.b.vim_ai_autocomplete_auto_trigger = new_value
+  vim.notify('vim-ai-autocomplete: auto-trigger ' .. (new_value == 1 and 'on' or 'off') .. ' in this buffer')
 end
 
 -- Generalises the key check -- fires a cheap call against the model just

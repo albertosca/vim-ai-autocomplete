@@ -396,3 +396,48 @@ describe("vim-ai-autocomplete.request debug log", function()
     assert.is_truthy(lines[1]:find('current', 1, true))
   end)
 end)
+
+describe("vim-ai-autocomplete.request answers that land after the insert session", function()
+  local buf, original_system
+  local body = vim.json.encode({ candidates = { { content = { parts = { { text = 'a, b)' } } } } } })
+
+  before_each(function()
+    buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_current_buf(buf)
+    ghost_text.clear_pending()
+    ghost_text.clear_suggestion()
+    vim.g.vim_ai_autocomplete_models = nil
+    vim.g.vim_ai_autocomplete_provider = nil
+    vim.fn.setenv('GEMINI_API_KEY', 'test-key')
+    vim.fn.setenv('ANTHROPIC_API_KEY', vim.NIL)
+    original_system = vim.system
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'def sum(' })
+    vim.api.nvim_win_set_cursor(0, { 1, 8 })
+  end)
+
+  after_each(function()
+    vim.system = original_system
+    ghost_text.clear_pending()
+    ghost_text.clear_suggestion()
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  -- Mirror of the Vim-side field report (2026-09-10, markdown): the cursor
+  -- guard alone is not enough. On an empty line -- the blank between two
+  -- paragraphs -- leaving insert mode changes neither the line nor the
+  -- column, so a late answer passes the guard and is drawn in NORMAL mode,
+  -- where nothing ever clears it. The cursor deliberately does NOT move
+  -- here: only ending the insert session may drop this answer.
+  it("an answer arriving after InsertLeavePre is dropped, not drawn outside insert mode", function()
+    require('vim-ai-autocomplete').setup({})
+    local request = require('vim-ai-autocomplete.request')
+    local finish
+    vim.system = function(_, _, on_exit) finish = function() on_exit({ code = 0, stdout = body }) end end
+    request.request_completion()
+    vim.wait(300, function() return finish ~= nil end, 10)
+    vim.api.nvim_exec_autocmds('InsertLeavePre', {})
+    finish()
+    vim.wait(150, function() return ghost_text.is_visible() end, 10)
+    assert.is_false(ghost_text.is_visible(), 'the answer belongs to an insert session that already ended')
+  end)
+end)

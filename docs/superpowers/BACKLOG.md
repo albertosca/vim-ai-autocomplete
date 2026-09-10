@@ -4,6 +4,16 @@ Deliberately deferred work. An item leaves this file when it becomes a spec, a
 plan, a PROJECT-LOG entry — or when a direct fix resolves it (close it in the
 same commit as the fix).
 
+## 2026-09-10 — Cost of the `<C-g>` prefix in the new default cycle keys
+
+`<C-g>n` / `<C-g>p` (the cycle defaults since the ESC-swallowing fix) make
+`<C-g>` a pending prefix in insert mode, so Vim now waits `timeoutlen` before
+resolving a hand-typed `<C-g>u` (the undo breakpoint) or `<C-g>j`/`<C-g>k`.
+**Not measured** — no one has checked whether the delay is noticeable, or
+whether any installed plugin feeds `<C-g>u` through a recursive `imap` (an
+`inoremap` RHS is unaffected). Cheap check before worrying: type `<C-g>u` in
+insert mode with alternatives on and see whether it stalls.
+
 ## 2026-09-03 — GitHub issue #1 is deliberate bait, leave it open
 
 "Add a new pluggable model family (OpenAI, Mistral, Groq, Ollama...)" (open,

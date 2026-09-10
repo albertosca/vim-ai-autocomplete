@@ -90,12 +90,19 @@ describe("vim-ai-autocomplete.init alternatives keymaps (issue #3)", function()
     assert.are.equal('', vim.fn.maparg('<M-,>', 'i'))
   end)
 
-  it("setup({ alternatives = 3 }) sets the global and maps both cycle keys", function()
+  -- The default must never be an <M-char> key again: Neovim decodes ESC+char
+  -- as <M-char> natively, and with "," (the leader) and "." (repeat) that
+  -- swallowed the user's <Esc> -- they stayed in insert mode without knowing
+  -- and their normal-mode keys landed in the buffer as text (measured in a
+  -- real pty, both editors, 2026-09-10).
+  it("setup({ alternatives = 3 }) sets the global and maps both cycle keys, none of them ESC-prefixed", function()
     vim.fn.setenv('GEMINI_API_KEY', 'k')
     require('vim-ai-autocomplete').setup({ alternatives = 3 })
     assert.are.equal(3, vim.g.vim_ai_autocomplete_alternatives)
-    assert.are_not.equal('', vim.fn.maparg('<M-.>', 'i'))
-    assert.are_not.equal('', vim.fn.maparg('<M-,>', 'i'))
+    assert.are_not.equal('', vim.fn.maparg('<C-g>n', 'i'))
+    assert.are_not.equal('', vim.fn.maparg('<C-g>p', 'i'))
+    assert.are.equal('', vim.fn.maparg('<M-.>', 'i'), 'no Alt key may be claimed by default -- it costs the user their <Esc>')
+    assert.are.equal('', vim.fn.maparg('<M-,>', 'i'), 'no Alt key may be claimed by default -- it costs the user their <Esc>')
   end)
 end)
 
@@ -104,7 +111,7 @@ describe("vim-ai-autocomplete.init configurable cycle keys (macOS Option)", func
     vim.g.vim_ai_autocomplete_alternatives = nil
     vim.g.vim_ai_autocomplete_cycle_next = nil
     vim.g.vim_ai_autocomplete_cycle_prev = nil
-    for _, k in ipairs({ '<M-.>', '<M-,>', '<C-Right>', '<C-Left>' }) do pcall(vim.keymap.del, 'i', k) end
+    for _, k in ipairs({ '<M-.>', '<M-,>', '<C-g>n', '<C-g>p', '<C-Right>', '<C-Left>' }) do pcall(vim.keymap.del, 'i', k) end
     package.loaded['vim-ai-autocomplete'] = nil
   end)
 
@@ -123,5 +130,51 @@ describe("vim-ai-autocomplete.init configurable cycle keys (macOS Option)", func
     require('vim-ai-autocomplete').setup({ alternatives = 2, cycle_next = '<C-Right>', cycle_prev = '<C-Left>' })
     assert.are.equal('<C-Right>', vim.g.vim_ai_autocomplete_cycle_next)
     assert.are_not.equal('', vim.fn.maparg('<C-Right>', 'i'))
+  end)
+end)
+
+describe("vim-ai-autocomplete.init disabled filetypes", function()
+  local buf
+
+  before_each(function()
+    buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_current_buf(buf)
+    vim.g.vim_ai_autocomplete_disabled_filetypes = nil
+    vim.g.vim_ai_autocomplete_auto_trigger = 1
+  end)
+
+  after_each(function()
+    vim.g.vim_ai_autocomplete_disabled_filetypes = nil
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  -- Mirror of the Vim side: a global switch is the wrong shape for "never in
+  -- markdown", where prose keeps a suggestion on screen almost all the time.
+  it("a filetype in the list is off, every other one is untouched", function()
+    vim.bo.filetype = 'markdown'
+    vim.g.vim_ai_autocomplete_disabled_filetypes = { 'markdown', 'gitcommit' }
+    assert.is_false(require('vim-ai-autocomplete').auto_trigger_enabled())
+    vim.bo.filetype = 'python'
+    assert.is_true(require('vim-ai-autocomplete').auto_trigger_enabled())
+  end)
+
+  it("the toggle wins over the filetype rule, for that buffer only", function()
+    vim.bo.filetype = 'markdown'
+    vim.g.vim_ai_autocomplete_disabled_filetypes = { 'markdown' }
+    require('vim-ai-autocomplete.keymaps').toggle_auto_trigger()
+    assert.is_true(require('vim-ai-autocomplete').auto_trigger_enabled(), 'the toggle wins over the filetype rule')
+
+    local other = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_current_buf(other)
+    vim.bo.filetype = 'markdown'
+    assert.is_false(require('vim-ai-autocomplete').auto_trigger_enabled(), 'and it did not leak into another markdown buffer')
+    vim.api.nvim_set_current_buf(buf)
+    vim.api.nvim_buf_delete(other, { force = true })
+  end)
+
+  it("a malformed value is ignored, never thrown", function()
+    vim.bo.filetype = 'markdown'
+    vim.g.vim_ai_autocomplete_disabled_filetypes = 'markdown'
+    assert.is_true(require('vim-ai-autocomplete').auto_trigger_enabled())
   end)
 end)

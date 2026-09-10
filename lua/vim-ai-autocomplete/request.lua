@@ -157,6 +157,19 @@ local function on_exit(request_gen, out_chunks, status, provider, parse_response
   end
 end
 
+-- Ends the insert session's claim over anything still in flight: answers
+-- asked for during it become stale on arrival, and the in-flight marker
+-- goes. The cursor guard in on_exit is not enough by itself -- on an empty
+-- line (the blank between two paragraphs, all day long in markdown) leaving
+-- insert mode changes neither the line nor the column, so a late answer
+-- passed the guard and was drawn in NORMAL mode, where nothing ever clears
+-- it: CursorMovedI does not fire and InsertLeavePre has already passed
+-- (field report 2026-09-10, same defect on both sides).
+function M.invalidate_in_flight()
+  gen = gen + 1
+  ghost_text.clear_pending()
+end
+
 function M.request_completion()
   -- issue #2: a completion menu is open -- let it win, ask for nothing.
   if M.completion_menu_visible() then

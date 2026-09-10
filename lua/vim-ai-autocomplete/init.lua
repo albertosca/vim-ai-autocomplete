@@ -22,6 +22,32 @@ end
 -- fix as on the Vim side (commit 84a2975). Clears unconditionally, even with
 -- auto_trigger off -- this is about correctness, not about asking for a new
 -- suggestion.
+-- Whether the automatic debounce may run in the CURRENT buffer, in this
+-- order: the buffer's own answer (what ,pt writes) first, then the filetype
+-- rule, then the global default. The filetype list exists because a global
+-- switch is the wrong shape for "never in markdown": prose keeps a
+-- suggestion on screen almost all the time, and turning the plugin off by
+-- hand every time a .md is opened is exactly the chore the rule replaces.
+-- vim.g.vim_ai_autocomplete_disabled_filetypes holds filetype names, e.g.
+-- { 'markdown', 'gitcommit' }.
+function M.auto_trigger_enabled()
+  local buffer_answer = vim.b.vim_ai_autocomplete_auto_trigger
+  if buffer_answer ~= nil then
+    return buffer_answer ~= 0 and buffer_answer ~= false
+  end
+  -- whatever the user wrote, not necessarily a list
+  local disabled = vim.g.vim_ai_autocomplete_disabled_filetypes
+  if type(disabled) == 'table' then
+    for _, ft in ipairs(disabled) do
+      if ft == vim.bo.filetype then
+        return false
+      end
+    end
+  end
+  local auto_trigger = vim.g.vim_ai_autocomplete_auto_trigger
+  return not (auto_trigger ~= nil and auto_trigger == 0)
+end
+
 function M.trigger()
   if ghost_text.is_visible() then
     local sug_lnum, sug_col = ghost_text.suggestion_position()
@@ -29,8 +55,7 @@ function M.trigger()
       ghost_text.clear_suggestion()
     end
   end
-  local auto_trigger = vim.g.vim_ai_autocomplete_auto_trigger
-  if auto_trigger ~= nil and auto_trigger == 0 then
+  if not M.auto_trigger_enabled() then
     return
   end
   if timer then
@@ -73,14 +98,22 @@ function M.setup(opts)
   -- issue #3: alternatives are off by default (each one is a paid call), and
   -- the cycle keys are only claimed when the feature is on -- <M-.>/<M-,>
   -- stay untouched otherwise.
-  -- The keys are configurable because <M-.> only arrives if the terminal
-  -- sends Option/Alt as Meta -- on macOS that is iTerm's "Option key: Esc+";
-  -- with the default "Normal" mode Option+. types "≥" instead (measured
-  -- 2026-09-02). Anyone who prefers not to touch the terminal picks other keys.
+  -- The defaults are <C-g>n / <C-g>p -- ordinary keys, no ESC in them.
+  -- <M-.>/<M-,> used to be the defaults: Neovim decodes Alt natively, so
+  -- ESC+char arriving within ttimeoutlen IS <M-char> to it, and the two
+  -- chars chosen were "," (the default leader) and "." (repeat) -- the two
+  -- most pressed keys right after an <Esc>. Measured in a real pty on
+  -- 2026-09-10, here and on the Vim side alike: with the feature on, <Esc>
+  -- followed by "," left mode() at "i" -- the <Esc> was swallowed, the user
+  -- stayed in insert mode believing they had left it, and every following
+  -- keystroke landed in the buffer as text. Alt keys still work when asked
+  -- for explicitly through cycle_next/cycle_prev (on macOS that needs
+  -- iTerm's "Option key: Esc+"; the default "Normal" mode types "≥" for
+  -- Option+., measured 2026-09-02) -- they are just no longer the default.
   local alternatives = vim.g.vim_ai_autocomplete_alternatives
   if type(alternatives) == 'number' and alternatives >= 2 then
-    local next_key = vim.g.vim_ai_autocomplete_cycle_next or '<M-.>'
-    local prev_key = vim.g.vim_ai_autocomplete_cycle_prev or '<M-,>'
+    local next_key = vim.g.vim_ai_autocomplete_cycle_next or '<C-g>n'
+    local prev_key = vim.g.vim_ai_autocomplete_cycle_prev or '<C-g>p'
     vim.keymap.set('i', next_key, function() require('vim-ai-autocomplete.request').cycle_suggestion(1) end,
       { silent = true, desc = 'vim-ai-autocomplete: next alternative' })
     vim.keymap.set('i', prev_key, function() require('vim-ai-autocomplete.request').cycle_suggestion(-1) end,
@@ -106,7 +139,13 @@ function M.setup(opts)
 
   local group = vim.api.nvim_create_augroup('vim_ai_autocomplete', { clear = true })
   vim.api.nvim_create_autocmd('CursorMovedI', { group = group, callback = M.trigger })
-  vim.api.nvim_create_autocmd('InsertLeavePre', { group = group, callback = ghost_text.clear_suggestion })
+  vim.api.nvim_create_autocmd('InsertLeavePre', {
+    group = group,
+    callback = function()
+      ghost_text.clear_suggestion()
+      request.invalidate_in_flight()
+    end,
+  })
 end
 
 return M

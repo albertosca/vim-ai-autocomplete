@@ -102,6 +102,17 @@ require('vim-ai-autocomplete').setup({
 
 If you configure nothing, it defaults to one Gemini and one Claude model. A model only becomes "active" (eligible for `,pr` cycling) if its `api_key_env` is actually set and non-empty in the environment.
 
+### Turning it off where you do not want it
+
+The automatic trigger can be turned off per filetype — prose keeps a suggestion on screen almost all the time, which is welcome in code and rarely is in a `.md`:
+
+```vim
+let g:vim_ai_autocomplete_disabled_filetypes = ['markdown', 'gitcommit']
+" Neovim: vim.g.vim_ai_autocomplete_disabled_filetypes = { 'markdown', 'gitcommit' }
+```
+
+Three answers decide it, in this order: `b:vim_ai_autocomplete_auto_trigger` (what `,pt` writes, for that buffer only) → the filetype list → `g:vim_ai_autocomplete_auto_trigger` (the global default, on). So `,pt` still gives you a suggestion inside a disabled filetype, and it does not leak into the next buffer.
+
 ### Alternatives (cycling through several suggestions)
 
 Off by default — every alternative is a paid API call. Turn it on with the number of suggestions you want per trigger:
@@ -110,18 +121,20 @@ Off by default — every alternative is a paid API call. Turn it on with the num
 let g:vim_ai_autocomplete_alternatives = 3   " or setup({ alternatives = 3 }) on Neovim
 ```
 
-While a suggestion is visible, `<M-.>` (Alt+.) shows the next alternative and `<M-,>` the previous one, wrapping around at both ends; `Tab` accepts whichever is on screen. The keys are only claimed when the feature is on, and they are configurable:
+While a suggestion is visible, `<C-g>n` shows the next alternative and `<C-g>p` the previous one, wrapping around at both ends; `Tab` accepts whichever is on screen. The keys are only claimed when the feature is on, and they are configurable:
 
 ```vim
 let g:vim_ai_autocomplete_cycle_next = '<C-Right>'   " or setup({ cycle_next = ..., cycle_prev = ... })
 let g:vim_ai_autocomplete_cycle_prev = '<C-Left>'
 ```
 
-> **macOS:** Alt is the Option key, and by default the terminal uses it to type symbols (Option+. types `≥`) instead of sending Alt. In iTerm2 set *Preferences › Profiles › Keys › Left Option key → Esc+* (new windows only), or pick keys without Alt as above. Neovim inside a terminal has the same constraint — it is the terminal, not the editor. Each alternative goes through the same post-processing as a single suggestion (bracket redundancy, indent overlap, fence unwrapping), so they behave identically on accept.
+> **Alt keys cost you your `<Esc>`.** The defaults used to be `<M-.>` / `<M-,>` and are not any more. A terminal sends Option/Alt as `ESC` followed by the character, so claiming an `<M-char>` key teaches the editor that `ESC` + that character is a single key — Vim through an explicit termcode declaration, Neovim natively. Measured in a real pty on 2026-09-10, in **both** editors: with the feature on, `<Esc>` followed by `,` left `mode()` at `i`. The `<Esc>` was swallowed, the user stayed in insert mode believing they had left it, and every following keystroke landed in the buffer as text — a plain `dd` wrote `dd` into the line. `,` is the default leader and `.` is repeat: the two most pressed keys right after an `<Esc>`. Alt keys still work if you ask for them explicitly through `cycle_next`/`cycle_prev`, and on macOS that needs *iTerm2 › Preferences › Profiles › Keys › Left Option key → Esc+* (with the default "Normal" mode, Option+. types `≥` instead) — just know what you are trading.
+
+Each alternative goes through the same post-processing as a single suggestion (bracket redundancy, indent overlap, fence unwrapping), so they behave identically on accept.
 
 **What it costs — measured, not assumed:**
 
-By default every alternative is **one extra request**, fetched lazily: the first trigger gets one suggestion, and each `<M-.>` past the end asks for one more — up to N, and only for what you actually look at. Identical alternatives collapse into one; if a lazy fetch merely repeats the model's previous answer, nothing is added and a short message says so.
+By default every alternative is **one extra request**, fetched lazily: the first trigger gets one suggestion, and each `<C-g>n` past the end asks for one more — up to N, and only for what you actually look at. Identical alternatives collapse into one; if a lazy fetch merely repeats the model's previous answer, nothing is added and a short message says so.
 
 Gemini (`candidateCount`) and OpenAI-compatible APIs such as DeepSeek (`n`) have a field to return several candidates in the **same** request, which would make alternatives nearly free — so the plugin supports it as a **per-model opt-in**:
 
@@ -139,10 +152,10 @@ Opt in only after checking your model accepts it: with real calls on 2026-09-01,
 |---|---|
 | `Tab` | Accept the visible suggestion (falls through to your original `Tab` mapping otherwise) |
 | `<C-]>` | Dismiss the visible suggestion without leaving insert mode |
-| `<M-.>` / `<M-,>` | Next / previous alternative — only with `g:vim_ai_autocomplete_alternatives >= 2` (see Configuration) |
+| `<C-g>n` / `<C-g>p` | Next / previous alternative — only with `g:vim_ai_autocomplete_alternatives >= 2` (see Configuration) |
 | *(menu open)* | While a completion menu is showing (CoC's popup on Vim, blink.cmp / nvim-cmp on Neovim) nothing is requested and nothing is rendered — the menu wins, even if an answer lands while it is open |
 | `…` at the end of the line | A request is in flight (appears only after 400 ms — `g:vim_ai_autocomplete_pending_delay_ms` — so fast answers never flash it; gone the moment the answer, a stale result or a failure lands) |
-| `,pt` | Toggle auto-trigger on/off |
+| `,pt` | Toggle auto-trigger on/off **for the current buffer** — it wins over `g:vim_ai_autocomplete_disabled_filetypes`, so it is how you ask for a suggestion inside a filetype you turned off |
 | `,pr` | Cycle to the next active model (only registered with 2+ active models) |
 | `,pm` | Pick a model from a floating menu (`j`/`k` to move, `<CR>` to select, `<Esc>`/`q` to close) — only registered with 2+ active models |
 | `:VimAiAutocompleteModel <name>` | Switch directly to a named model, with completion |

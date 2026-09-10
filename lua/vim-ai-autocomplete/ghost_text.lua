@@ -36,6 +36,7 @@ local state = {
   suggestion = {},
   lnum = 0,
   col = 0,
+  bufnr = 0,
   redundant_after = 0,
   -- issue #3: the alternatives being cycled through -- a list of
   -- {lines, redundant_after} entries -- and which one is on screen.
@@ -66,7 +67,8 @@ function M.show_suggestion(lines, redundant_after)
   if #lines == 0 then
     return
   end
-  ensure_attached(vim.api.nvim_get_current_buf())
+  local bufnr = vim.api.nvim_get_current_buf()
+  ensure_attached(bufnr)
   redundant_after = redundant_after or 0
   local lnum0 = vim.fn.line('.') - 1 -- extmarks are 0-indexed
   local col0 = vim.fn.col('.') - 1
@@ -78,7 +80,7 @@ function M.show_suggestion(lines, redundant_after)
   -- mirror of the Vim-side guard: an empty first line has nothing to render
   -- inline (on Vim an empty-text prop even renders as U+FFFD garbage), so
   -- the extmark only carries virt_text when there is text to show.
-  vim.api.nvim_buf_set_extmark(0, ns, lnum0, col0, {
+  vim.api.nvim_buf_set_extmark(bufnr, ns, lnum0, col0, {
     virt_text = lines[1] ~= '' and { { lines[1], 'Comment' } } or nil,
     virt_text_pos = lines[1] ~= '' and 'inline' or nil,
     virt_lines = #virt_lines > 0 and virt_lines or nil,
@@ -86,7 +88,7 @@ function M.show_suggestion(lines, redundant_after)
 
   if redundant_after > 0 then
     ensure_redundant_highlight()
-    vim.api.nvim_buf_set_extmark(0, ns, lnum0, col0, {
+    vim.api.nvim_buf_set_extmark(bufnr, ns, lnum0, col0, {
       end_col = col0 + redundant_after,
       hl_group = HL_GROUP,
     })
@@ -95,6 +97,7 @@ function M.show_suggestion(lines, redundant_after)
   state.suggestion = vim.deepcopy(lines)
   state.lnum = vim.fn.line('.')
   state.col = vim.fn.col('.')
+  state.bufnr = bufnr
   state.redundant_after = redundant_after
 end
 
@@ -102,10 +105,19 @@ function M.clear_suggestion()
   if #state.suggestion == 0 then
     return
   end
-  vim.api.nvim_buf_clear_namespace(0, ns, 0, -1)
+  -- Addressed by the bufnr recorded at show time, never by the CURRENT
+  -- buffer: a clear that runs with another buffer current used to wipe
+  -- nothing and empty the state anyway, after which the is_visible() guard
+  -- above blocked every later cleanup and the extmark stayed on screen for
+  -- good. Same defect the Vim side carried line-wise (field report
+  -- 2026-09-10, writing markdown).
+  if state.bufnr ~= 0 and vim.api.nvim_buf_is_valid(state.bufnr) then
+    vim.api.nvim_buf_clear_namespace(state.bufnr, ns, 0, -1)
+  end
   state.suggestion = {}
   state.lnum = 0
   state.col = 0
+  state.bufnr = 0
   state.redundant_after = 0
   state.alternatives = {}
   state.alt_index = 0

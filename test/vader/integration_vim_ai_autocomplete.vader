@@ -304,12 +304,18 @@ Execute (IT-007 ,pt is registered by the plugin (the same mapping exists on the 
   let map = maparg(',pt', 'n', 0, 1)
   Assert !empty(map), ',pt should be registered (auto-trigger toggle, independent of any API key)'
 
-Execute (IT-008 ToggleAutoTrigger flips g:vim_ai_autocomplete_auto_trigger):
+Execute (IT-008 ToggleAutoTrigger flips the state of THIS buffer, leaving the global default alone):
+  " ,pt became buffer-local when the filetype list arrived (2026-09-10): with
+  " markdown off by default, a global-only toggle could never turn it back on
+  " there -- the filetype rule would win again on the next keystroke.
+  new
   let g:vim_ai_autocomplete_auto_trigger = 1
   call vim_ai_autocomplete#ToggleAutoTrigger()
-  AssertEqual 0, g:vim_ai_autocomplete_auto_trigger
+  AssertEqual 0, vim_ai_autocomplete#AutoTriggerEnabled(), 'off in this buffer'
+  AssertEqual 1, g:vim_ai_autocomplete_auto_trigger, 'the global default is not what the toggle writes'
   call vim_ai_autocomplete#ToggleAutoTrigger()
-  AssertEqual 1, g:vim_ai_autocomplete_auto_trigger
+  AssertEqual 1, vim_ai_autocomplete#AutoTriggerEnabled(), 'and back on'
+  bdelete!
 
 Execute (IT-009 Trigger schedules no timer when auto-trigger is off):
   let g:vim_ai_autocomplete_auto_trigger = 0
@@ -457,19 +463,28 @@ After:
   unlet! g:vim_ai_autocomplete_cycle_prev
   silent! iunmap <M-.>
   silent! iunmap <M-,>
+  silent! iunmap <C-g>n
+  silent! iunmap <C-g>p
   silent! iunmap <C-Right>
   silent! iunmap <C-Left>
 
-Execute (IT-026 SetupAlternativesKeys claims <M-.>/<M-,> only when the feature is on):
-  silent! iunmap <M-.>
-  silent! iunmap <M-,>
+Execute (IT-026 SetupAlternativesKeys claims the default cycle keys only when the feature is on, and no ESC-prefixed key):
+  " The default must never be an <M-char> key again: claiming one teaches
+  " terminal Vim that ESC+char is a single key, and Neovim decodes it that
+  " way natively -- with "," (the leader) and "." (repeat) that swallowed
+  " the user's <Esc> and left them typing text in insert mode without
+  " knowing (measured in a real pty, both editors, 2026-09-10).
+  silent! iunmap <C-g>n
+  silent! iunmap <C-g>p
   let g:vim_ai_autocomplete_alternatives = 0
   call vim_ai_autocomplete#SetupAlternativesKeys()
-  AssertEqual '', maparg('<M-.>', 'i'), 'feature off: the key stays free'
+  AssertEqual '', maparg('<C-g>n', 'i'), 'feature off: the key stays free'
   let g:vim_ai_autocomplete_alternatives = 3
   call vim_ai_autocomplete#SetupAlternativesKeys()
-  Assert maparg('<M-.>', 'i') =~# 'CycleSuggestion(1)', 'next mapped'
-  Assert maparg('<M-,>', 'i') =~# 'CycleSuggestion(-1)', 'previous mapped'
+  Assert maparg('<C-g>n', 'i') =~# 'CycleSuggestion(1)', 'next mapped'
+  Assert maparg('<C-g>p', 'i') =~# 'CycleSuggestion(-1)', 'previous mapped'
+  AssertEqual '', maparg('<M-.>', 'i'), 'no Alt key may be claimed by default -- it costs the user their <Esc>'
+  AssertEqual '', maparg('<M-,>', 'i'), 'no Alt key may be claimed by default -- it costs the user their <Esc>'
 
 Execute (IT-027 g:vim_ai_autocomplete_cycle_next/prev replace the default cycle keys):
   let g:vim_ai_autocomplete_alternatives = 3
@@ -480,11 +495,15 @@ Execute (IT-027 g:vim_ai_autocomplete_cycle_next/prev replace the default cycle 
   Assert maparg('<C-Left>', 'i') =~# 'CycleSuggestion(-1)', 'custom previous mapped'
   AssertEqual '', maparg('<M-.>', 'i'), 'the default is not claimed when overridden'
 
-Execute (IT-028 terminal Vim learns that ESC+char is the <M-char> cycle key):
+Execute (IT-028 terminal Vim learns that ESC+char is the <M-char> cycle key, when Alt keys are asked for explicitly):
+  " Alt keys are opt-in now (see IT-026), so this declares them by hand --
+  " which is exactly how a user who wants them gets them.
   if has('nvim') || has('gui_running')
     Assert 1, 'not a terminal Vim -- nothing to declare'
   else
     let g:vim_ai_autocomplete_alternatives = 3
+    let g:vim_ai_autocomplete_cycle_next = '<M-.>'
+    let g:vim_ai_autocomplete_cycle_prev = '<M-,>'
     call vim_ai_autocomplete#SetupAlternativesKeys()
     " :set <M-.>? echoes the termcode Vim now associates with the key
     let shown = execute('set <M-.>?')
@@ -492,3 +511,90 @@ Execute (IT-028 terminal Vim learns that ESC+char is the <M-char> cycle key):
     let shown = execute('set <M-,>?')
     Assert shown =~# '\^\[,', 'expected the ESC-comma termcode for <M-,>, got: ' . shown
   endif
+
+" Sticky again: this After: belongs to the blocks BELOW it, and replaces the
+" alternatives cleanup above (which does not touch buffers).
+After:
+  bdelete!
+  unlet! g:vim_ai_autocomplete_disabled_filetypes
+
+Execute (IT-031 ClearSuggestion removes the ghost prop even when the anchor line drifted):
+  " Field report 2026-09-10 (markdown): the grey text stayed on screen for
+  " good. ClearSuggestion removed props from the line number recorded at show
+  " time, but a text property MOVES with its line: inserting a line above
+  " leaves the prop one line further down, the removal misses it, and the
+  " state is emptied anyway -- so the `empty(s:current_suggestion)` guard
+  " blocks every later cleanup and the ghost is orphaned forever. Asserting
+  " IsVisible() (as IT-029 does) cannot see this: the STATE is correct, it is
+  " the SCREEN that is wrong, so the assertion has to read prop_list().
+  new
+  call setline(1, ['alpha', 'beta', 'gamma'])
+  call cursor(2, 1)
+  call vim_ai_autocomplete#ShowSuggestion(['drifted ghost'])
+  AssertEqual 1, len(prop_list(2)), 'precondition: the ghost prop sits on line 2'
+  call append(0, 'inserted above')
+  call listener_flush()
+  let leftovers = []
+  for l in range(1, line('$'))
+    call extend(leftovers, prop_list(l))
+  endfor
+  AssertEqual 0, len(leftovers), 'no ghost prop may survive the clear, wherever its line drifted to: ' . string(leftovers)
+
+Execute (IT-032 ClearSuggestion removes the ghost prop from the buffer it was shown in, not from the current one):
+  new
+  call setline(1, ['one', 'two'])
+  call cursor(1, 1)
+  call vim_ai_autocomplete#ShowSuggestion(['other-buffer ghost'])
+  let shown_in = bufnr('%')
+  new
+  call vim_ai_autocomplete#ClearSuggestion()
+  AssertEqual 0, len(prop_list(1, {'bufnr': shown_in})), 'the prop must be removed from the buffer that carries it'
+  bdelete!
+
+Execute (IT-033 leaving insert mode invalidates whatever is still in flight):
+  " Field report 2026-09-10 (markdown): the grey text appeared AFTER Esc and
+  " never left. s:OnExit only dropped a late answer when the cursor had
+  " moved -- and on an empty line (the blank between two paragraphs, all day
+  " long in markdown) Esc changes neither the line nor the column, so the
+  " guard let it through and the ghost was drawn in normal mode, where
+  " nothing clears it: CursorMovedI does not fire and InsertLeavePre has
+  " already passed. Ending the insert session now bumps the generation, so
+  " every answer asked for during it is stale on arrival.
+  new
+  call vim_ai_autocomplete#ShowPending()
+  AssertEqual 1, vim_ai_autocomplete#IsPending(), 'precondition: a request is in flight'
+  let before = vim_ai_autocomplete#Generation()
+  doautocmd InsertLeavePre
+  Assert vim_ai_autocomplete#Generation() != before, 'an answer requested during the insert session must be stale once it ends'
+  AssertEqual 0, vim_ai_autocomplete#IsPending(), 'the in-flight marker goes with it'
+
+Execute (IT-034 a filetype in g:vim_ai_autocomplete_disabled_filetypes never triggers automatically):
+  new
+  setlocal filetype=markdown
+  let g:vim_ai_autocomplete_disabled_filetypes = ['markdown', 'gitcommit']
+  AssertEqual 0, vim_ai_autocomplete#AutoTriggerEnabled(), 'markdown is off by default'
+  let before = len(timer_info())
+  call vim_ai_autocomplete#Trigger()
+  AssertEqual before, len(timer_info()), 'a disabled filetype schedules no debounce timer'
+  setlocal filetype=python
+  AssertEqual 1, vim_ai_autocomplete#AutoTriggerEnabled(), 'every other filetype is untouched'
+
+Execute (IT-035 ,pt still turns it on by hand inside a disabled filetype, for that buffer only):
+  new
+  setlocal filetype=markdown
+  let g:vim_ai_autocomplete_disabled_filetypes = ['markdown']
+  AssertEqual 0, vim_ai_autocomplete#AutoTriggerEnabled(), 'precondition: off by the filetype rule'
+  call vim_ai_autocomplete#ToggleAutoTrigger()
+  AssertEqual 1, vim_ai_autocomplete#AutoTriggerEnabled(), 'the toggle wins over the filetype rule'
+  new
+  setlocal filetype=markdown
+  AssertEqual 0, vim_ai_autocomplete#AutoTriggerEnabled(), 'and it did not leak into another markdown buffer'
+  bdelete!
+
+Execute (IT-036 a malformed disabled_filetypes value is ignored, never thrown):
+  " get(g:, ...) hands back whatever the user wrote -- a bare string here
+  " would make index() throw E897 on EVERY keystroke.
+  new
+  setlocal filetype=markdown
+  let g:vim_ai_autocomplete_disabled_filetypes = 'markdown'
+  AssertEqual 1, vim_ai_autocomplete#AutoTriggerEnabled(), 'a non-list value is ignored, and nothing throws'

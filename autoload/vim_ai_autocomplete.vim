@@ -853,6 +853,7 @@ let s:redundant_prop_type = 'VimAiAutocompleteRedundant'
 let s:current_suggestion = []
 let s:suggestion_lnum = 0
 let s:suggestion_col = 0
+let s:suggestion_bufnr = 0
 let s:suggestion_redundant_after = 0
 " issue #3: the alternatives being cycled through -- a list of
 " {'lines', 'redundant_after'} entries -- and which one is on screen.
@@ -947,6 +948,7 @@ function! vim_ai_autocomplete#ShowSuggestion(lines, ...) abort
   let s:current_suggestion = copy(a:lines)
   let s:suggestion_lnum = line('.')
   let s:suggestion_col = col('.')
+  let s:suggestion_bufnr = bufnr('%')
   let s:suggestion_redundant_after = redundant
   call s:DebugLog(s:gen, 0, '', printf('shown at (%d,%d) mode=%s lines=%d', s:suggestion_lnum, s:suggestion_col, mode(1), len(a:lines)))
 endfunction
@@ -955,13 +957,24 @@ function! vim_ai_autocomplete#ClearSuggestion() abort
   if empty(s:current_suggestion)
     return
   endif
-  call prop_remove({'type': s:prop_type, 'all': v:true}, s:suggestion_lnum)
-  if !empty(prop_type_get(s:redundant_prop_type))
-    call prop_remove({'type': s:redundant_prop_type, 'all': v:true}, s:suggestion_lnum)
+  " Swept over the WHOLE buffer (no line number) and addressed by the bufnr
+  " recorded at show time -- never by s:suggestion_lnum in the current
+  " buffer. A text property MOVES with its line, so a line inserted above
+  " left the prop one line further down and the line-scoped removal missed
+  " it; the state was emptied regardless, and the empty() guard at the top
+  " then blocked every later cleanup, orphaning the ghost on screen for good
+  " (field report 2026-09-10, writing markdown). The same miss happened
+  " whenever the clear ran with another buffer current.
+  if bufexists(s:suggestion_bufnr)
+    call prop_remove({'type': s:prop_type, 'bufnr': s:suggestion_bufnr, 'all': v:true})
+    if !empty(prop_type_get(s:redundant_prop_type))
+      call prop_remove({'type': s:redundant_prop_type, 'bufnr': s:suggestion_bufnr, 'all': v:true})
+    endif
   endif
   let s:current_suggestion = []
   let s:suggestion_lnum = 0
   let s:suggestion_col = 0
+  let s:suggestion_bufnr = 0
   let s:suggestion_redundant_after = 0
   let s:alternatives = []
   let s:alt_index = 0
@@ -1293,7 +1306,7 @@ function! vim_ai_autocomplete#Trigger() abort
     call s:DebugLog(s:gen, 0, '', printf('Trigger cleared: stored (%d,%d) now (%d,%d) mode=%s', s:suggestion_lnum, s:suggestion_col, line('.'), col('.'), mode(1)))
     call vim_ai_autocomplete#ClearSuggestion()
   endif
-  if !get(g:, 'vim_ai_autocomplete_auto_trigger', 1)
+  if !vim_ai_autocomplete#AutoTriggerEnabled()
     return
   endif
   if s:timer_id != -1
@@ -1302,9 +1315,55 @@ function! vim_ai_autocomplete#Trigger() abort
   let s:timer_id = timer_start(600, function('vim_ai_autocomplete#OnTimer'))
 endfunction
 
+" Whether the automatic debounce may run in the CURRENT buffer, in this
+" order: the buffer's own answer (what ,pt writes) first, then the filetype
+" rule, then the global default. The filetype list exists because a global
+" switch is the wrong shape for "never in markdown": prose keeps a suggestion
+" on screen almost all the time, and turning the plugin off by hand every
+" time a .md is opened is exactly the chore the rule replaces.
+" g:vim_ai_autocomplete_disabled_filetypes holds filetype names, e.g.
+" ['markdown', 'gitcommit'].
+function! vim_ai_autocomplete#AutoTriggerEnabled() abort
+  if exists('b:vim_ai_autocomplete_auto_trigger')
+    return b:vim_ai_autocomplete_auto_trigger ? 1 : 0
+  endif
+  " whatever the user wrote, not necessarily a list: a bare string here would
+  " make index() throw E897 on every keystroke, killing the completion
+  " outright rather than the config line that is wrong.
+  let disabled = get(g:, 'vim_ai_autocomplete_disabled_filetypes', [])
+  if type(disabled) == v:t_list && index(disabled, &filetype) >= 0
+    return 0
+  endif
+  return get(g:, 'vim_ai_autocomplete_auto_trigger', 1) ? 1 : 0
+endfunction
+
+" The generation of the request currently considered current. Every answer
+" carries the generation it was asked for, and s:OnExit drops any answer whose
+" generation is no longer this one.
+function! vim_ai_autocomplete#Generation() abort
+  return s:gen
+endfunction
+
+" Ends the insert session's claim over anything still in flight: the answers
+" asked for during it become stale on arrival, and the in-flight marker goes.
+" Field report 2026-09-10 (markdown): the cursor guard in s:OnExit is not
+" enough by itself -- on an empty line (the blank between two paragraphs)
+" leaving insert mode changes neither the line nor the column, so a late
+" answer passed the guard and was drawn in NORMAL mode, where nothing ever
+" clears it (CursorMovedI does not fire, InsertLeavePre has already passed)
+" and the grey text stayed on screen for good.
+function! vim_ai_autocomplete#InvalidateInFlight() abort
+  let s:gen += 1
+  call vim_ai_autocomplete#ClearPending()
+endfunction
+
+" Buffer-local on purpose: with a filetype rule turning markdown off, a
+" global-only toggle could never turn it back on there -- the rule would win
+" again on the very next keystroke. The global variable stays the default for
+" every buffer that has not answered for itself.
 function! vim_ai_autocomplete#ToggleAutoTrigger() abort
-  let g:vim_ai_autocomplete_auto_trigger = !get(g:, 'vim_ai_autocomplete_auto_trigger', 1)
-  echom 'vim-ai-autocomplete: auto-trigger ' . (g:vim_ai_autocomplete_auto_trigger ? 'on' : 'off')
+  let b:vim_ai_autocomplete_auto_trigger = vim_ai_autocomplete#AutoTriggerEnabled() ? 0 : 1
+  echom 'vim-ai-autocomplete: auto-trigger ' . (b:vim_ai_autocomplete_auto_trigger ? 'on' : 'off') . ' in this buffer'
 endfunction
 
 function! vim_ai_autocomplete#OnTimer(timer_id) abort
@@ -1437,15 +1496,27 @@ endfunction
 " the cycle keys are only claimed when the feature is on -- <M-.>/<M-,> stay
 " untouched otherwise. <Cmd> keeps insert mode and moves nothing.
 " The keys are configurable because <M-.> only arrives if the terminal sends
-" Option/Alt as Meta -- on macOS that is iTerm's "Option key: Esc+"; with the
-" default "Normal" mode Option+. types "≥" instead (measured 2026-09-02).
-" Anyone who prefers not to touch the terminal picks other keys.
+" The defaults are <C-g>n / <C-g>p -- ordinary keys, no ESC in them.
+" <M-.>/<M-,> used to be the defaults and cost more than they were worth:
+" claiming an <M-char> key makes terminal Vim learn ESC+char as ONE key (see
+" s:DeclareMetaTermcode below), and the two chars chosen were "," (the
+" default leader) and "." (repeat) -- the two most pressed keys right after
+" an <Esc>. Measured in a real pty on 2026-09-10, in Vim AND in Neovim
+" (which decodes Alt natively, so it needs no termcode to hit the same
+" trap): with the feature on, <Esc> followed by "," left mode() at "i" --
+" the <Esc> was swallowed, the user stayed in insert mode believing they had
+" left it, and every following keystroke landed in the buffer as text (a
+" plain `dd` wrote "dd" into the line). Alt keys still work when asked for
+" explicitly through g:vim_ai_autocomplete_cycle_next/prev -- on macOS that
+" needs iTerm's "Option key: Esc+", since the default "Normal" mode types
+" "≥" for Option+. (measured 2026-09-02) -- they are just no longer the
+" default anyone gets by turning alternatives on.
 function! vim_ai_autocomplete#SetupAlternativesKeys() abort
   if s:AlternativesN() < 2
     return
   endif
-  let next_key = get(g:, 'vim_ai_autocomplete_cycle_next', '<M-.>')
-  let prev_key = get(g:, 'vim_ai_autocomplete_cycle_prev', '<M-,>')
+  let next_key = get(g:, 'vim_ai_autocomplete_cycle_next', '<C-g>n')
+  let prev_key = get(g:, 'vim_ai_autocomplete_cycle_prev', '<C-g>p')
   call s:DeclareMetaTermcode(next_key)
   call s:DeclareMetaTermcode(prev_key)
   execute 'inoremap <silent> ' . next_key . ' <Cmd>call vim_ai_autocomplete#CycleSuggestion(1)<CR>'

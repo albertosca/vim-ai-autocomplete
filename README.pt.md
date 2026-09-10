@@ -102,6 +102,17 @@ require('vim-ai-autocomplete').setup({
 
 Se você não configurar nada, o default é um modelo Gemini e um Claude. Um modelo só fica "ativo" (elegível pro ciclo do `,pr`) se o `api_key_env` dele estiver de fato setado e não-vazio no ambiente.
 
+### Desligar onde você não quer
+
+O trigger automático pode ser desligado por filetype — prosa mantém uma sugestão na tela quase o tempo todo, o que é bem-vindo em código e quase nunca num `.md`:
+
+```vim
+let g:vim_ai_autocomplete_disabled_filetypes = ['markdown', 'gitcommit']
+" Neovim: vim.g.vim_ai_autocomplete_disabled_filetypes = { 'markdown', 'gitcommit' }
+```
+
+Três respostas decidem, nesta ordem: `b:vim_ai_autocomplete_auto_trigger` (o que o `,pt` escreve, só naquele buffer) → a lista de filetypes → `g:vim_ai_autocomplete_auto_trigger` (o default global, ligado). Ou seja: o `,pt` continua trazendo sugestão dentro de um filetype desligado, e isso não vaza pro próximo buffer.
+
 ### Alternativas (ciclar entre várias sugestões)
 
 Desligado por padrão — cada alternativa é uma chamada paga à API. Ligue informando quantas sugestões quer por trigger:
@@ -110,18 +121,20 @@ Desligado por padrão — cada alternativa é uma chamada paga à API. Ligue inf
 let g:vim_ai_autocomplete_alternatives = 3   " ou setup({ alternatives = 3 }) no Neovim
 ```
 
-Com uma sugestão visível, `<M-.>` (Alt+.) mostra a próxima alternativa e `<M-,>` a anterior, dando a volta nas duas pontas; `Tab` aceita a que estiver na tela. As teclas só são reivindicadas com a feature ligada, e são configuráveis:
+Com uma sugestão visível, `<C-g>n` mostra a próxima alternativa e `<C-g>p` a anterior, dando a volta nas duas pontas; `Tab` aceita a que estiver na tela. As teclas só são reivindicadas com a feature ligada, e são configuráveis:
 
 ```vim
 let g:vim_ai_autocomplete_cycle_next = '<C-Right>'   " ou setup({ cycle_next = ..., cycle_prev = ... })
 let g:vim_ai_autocomplete_cycle_prev = '<C-Left>'
 ```
 
-> **macOS:** Alt é a tecla Option, e por padrão o terminal usa ela pra digitar símbolos (Option+. digita `≥`) em vez de mandar Alt. No iTerm2, ative *Preferences › Profiles › Keys › Left Option key → Esc+* (vale pra janelas novas), ou escolha teclas sem Alt como acima. Neovim dentro do terminal tem a mesma restrição — é o terminal, não o editor. Cada alternativa passa pelo mesmo pós-processamento de uma sugestão única (redundância de parênteses, sobreposição de indentação, remoção de fences), então se comportam igual ao aceitar.
+> **Tecla com Alt custa o seu `<Esc>`.** O default já foi `<M-.>` / `<M-,>` e não é mais. O terminal manda Option/Alt como `ESC` seguido do caractere, então reivindicar uma tecla `<M-char>` ensina o editor que `ESC` + aquele caractere é uma tecla só — no Vim via declaração explícita de termcode, no Neovim nativamente. Medido em pty real em 10/09/2026, nos **dois** editores: com a feature ligada, `<Esc>` seguido de `,` deixou o `mode()` em `i`. O `<Esc>` foi engolido, o usuário seguiu em insert achando que tinha saído, e cada tecla seguinte entrou no buffer como texto — um `dd` simples escreveu `dd` na linha. `,` é o leader default e `.` é o repeat: as duas teclas mais prensadas logo depois de um `<Esc>`. Teclas com Alt continuam funcionando quando pedidas explicitamente via `cycle_next`/`cycle_prev`, e no macOS isso exige *iTerm2 › Preferences › Profiles › Keys › Left Option key → Esc+* (no modo "Normal" padrão, Option+. digita `≥`) — só saiba o que está trocando.
+
+Cada alternativa passa pelo mesmo pós-processamento de uma sugestão única (redundância de parênteses, sobreposição de indentação, remoção de fences), então se comportam igual ao aceitar.
 
 **O custo — medido, não presumido:**
 
-Por padrão cada alternativa é **uma requisição extra**, buscada sob demanda: o primeiro trigger traz uma sugestão, e cada `<M-.>` além do fim pede mais uma — até N, e só pelo que você de fato olha. Alternativas idênticas colapsam numa só; se uma busca só repetir a resposta anterior do modelo, nada é adicionado e uma mensagem curta avisa.
+Por padrão cada alternativa é **uma requisição extra**, buscada sob demanda: o primeiro trigger traz uma sugestão, e cada `<C-g>n` além do fim pede mais uma — até N, e só pelo que você de fato olha. Alternativas idênticas colapsam numa só; se uma busca só repetir a resposta anterior do modelo, nada é adicionado e uma mensagem curta avisa.
 
 O Gemini (`candidateCount`) e APIs compatíveis com OpenAI como a do DeepSeek (`n`) têm um campo pra devolver vários candidatos na **mesma** requisição, o que deixaria as alternativas quase de graça — por isso o plugin suporta isso como **opt-in por modelo**:
 
@@ -139,10 +152,10 @@ Só ligue depois de conferir que o seu modelo aceita: em chamadas reais em 01/09
 |---|---|
 | `Tab` | Aceita a sugestão visível (cai pro seu mapping original de `Tab` caso contrário) |
 | `<C-]>` | Descarta a sugestão visível sem sair do insert mode |
-| `<M-.>` / `<M-,>` | Próxima / anterior alternativa — só com `g:vim_ai_autocomplete_alternatives >= 2` (ver Configuração) |
+| `<C-g>n` / `<C-g>p` | Próxima / anterior alternativa — só com `g:vim_ai_autocomplete_alternatives >= 2` (ver Configuração) |
 | *(menu aberto)* | Enquanto um menu de completion está na tela (popup do CoC no Vim, blink.cmp / nvim-cmp no Neovim) nada é pedido nem renderizado — o menu vence, mesmo que uma resposta chegue com ele aberto |
 | `…` no fim da linha | Há uma requisição em voo (aparece só depois de 400 ms — `g:vim_ai_autocomplete_pending_delay_ms` — então respostas rápidas nunca piscam; some no instante em que chega a resposta, um resultado velho ou uma falha) |
-| `,pt` | Liga/desliga o auto-trigger |
+| `,pt` | Liga/desliga o auto-trigger **no buffer atual** — ganha de `g:vim_ai_autocomplete_disabled_filetypes`, então é assim que se pede uma sugestão dentro de um filetype desligado |
 | `,pr` | Cicla pro próximo modelo ativo (só registrado com 2+ modelos ativos) |
 | `,pm` | Escolhe um modelo num menu flutuante (`j`/`k` move, `<CR>` seleciona, `<Esc>`/`q` fecha) — só registrado com 2+ modelos ativos |
 | `:VimAiAutocompleteModel <nome>` | Troca direto pra um modelo pelo nome, com completion |
