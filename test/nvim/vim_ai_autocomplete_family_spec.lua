@@ -470,3 +470,32 @@ describe("vim-ai-autocomplete.family.parse_*_alternatives (issue #3)", function(
     end
   end)
 end)
+
+describe("Deftrouter family", function()
+  it("uses the shared prompt and sends a single Chat Completions request", function()
+    local handler = family.family_handler('deftrouter')
+    local ctx = { before = 'print("봄', after = '")' }
+    local cmd = handler.build_command(ctx, 'openai-gpt-5-4-mini', 'sample', 3)
+    assert.are.equal(1, handler.max_candidates_per_request)
+    assert.is_true(vim.tbl_contains(cmd, 'https://api.deftrouter.com/v1/chat/completions'))
+    assert.is_true(vim.tbl_contains(cmd, 'Authorization: Bearer sample'))
+    assert.is_true(vim.tbl_contains(cmd, 'Content-Type: application/json'))
+    local messages = vim.json.decode(family.build_deepseek_request(ctx, 'other')).messages
+    assert.are.same({ model = 'openai-gpt-5-4-mini', messages = messages }, vim.json.decode(cmd[#cmd]))
+  end)
+
+  it("only offers visible content and ignores malformed or filtered replies", function()
+    local handler = family.family_handler('deftrouter')
+    local ok = vim.json.encode({ choices = { { message = { content = 'one\n  two' } } } })
+    assert.are.same({ 'one', '  two' }, handler.parse_response(ok))
+    assert.are.same({ { 'one', '  two' } }, handler.parse_alternatives(ok))
+    for _, body in ipairs({
+      'invalid', '{"choices":1}', '{"choices":[null]}', '{"choices":[{"message":{"content":[]}}]}',
+      '{"choices":[{"finish_reason":"content_filter","message":{"content":"partial"}}]}',
+      '{"choices":[{"message":{"reasoning_content":"hidden"}}]}',
+    }) do
+      assert.are.same({}, handler.parse_response(body))
+      assert.are.same({}, handler.parse_alternatives(body))
+    end
+  end)
+end)
