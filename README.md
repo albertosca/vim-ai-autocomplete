@@ -95,12 +95,25 @@ require('vim-ai-autocomplete').setup({
 | Field | Meaning |
 |---|---|
 | `name` | Whatever you want to call this model in `,pr`/`,pm`/`:VimAiAutocompleteModel` |
-| `family` | `'gemini'`, `'anthropic'` or `'deepseek'` — determines the request/response shape |
+| `family` | `'gemini'`, `'anthropic'`, `'deepseek'` or `'deftrouter'` — determines the request/response shape |
 | `model_id` | The real model ID sent to the provider's API |
 | `api_key_env` | Name of the environment variable holding that provider's API key |
 | `candidates_per_request` | Optional, default 1 — how many alternatives this model returns per request; see "Alternatives" below before setting it above 1 |
 
 If you configure nothing, it defaults to one Gemini and one Claude model. A model only becomes "active" (eligible for `,pr` cycling) if its `api_key_env` is actually set and non-empty in the environment.
+
+For Deftrouter, set `DEFTROUTER_API_KEY` outside the editor and use a model ID from
+the router’s catalog. To keep existing models, add just the entry to your list.
+
+```vim
+let g:vim_ai_autocomplete_models = [
+      \ {'name': 'mini', 'family': 'deftrouter', 'model_id': 'openai-gpt-5-4-mini', 'api_key_env': 'DEFTROUTER_API_KEY'},
+      \ ]
+```
+
+When selected, this sends the cursor context to `https://api.deftrouter.com/v1/chat/completions`.
+It requests one completion at a time. Cycling past the available suggestions can
+make another paid request even if you set `candidates_per_request` above one.
 
 ### Turning it off where you do not want it
 

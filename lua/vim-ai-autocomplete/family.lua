@@ -130,6 +130,17 @@ function M.build_deepseek_request(context, model, n)
   return vim.json.encode(body)
 end
 
+-- A routed model may reject DeepSeek's thinking option or a batch size.
+-- Keep alternatives lazy so cycling is what asks for another completion.
+function M.build_deftrouter_command(context, model_id, api_key, _n)
+  local body = { model = model_id, messages = { { role = 'user', content = build_full_prompt(context) } } }
+  return {
+    'curl', '-s', '-X', 'POST', 'https://api.deftrouter.com/v1/chat/completions',
+    '-H', 'Authorization: Bearer ' .. api_key,
+    '-H', 'Content-Type: application/json', '-d', vim.json.encode(body),
+  }
+end
+
 function M.build_deepseek_command(context, model_id, api_key, n)
   local body = M.build_deepseek_request(context, model_id, n)
   return {
@@ -184,7 +195,11 @@ function M.parse_deepseek_response(body)
   if not ok or type(data) ~= 'table' or type(data.choices) ~= 'table' or #data.choices == 0 then
     return {}
   end
-  local message = data.choices[1].message
+  local choice = data.choices[1]
+  if type(choice) ~= 'table' or choice.finish_reason == 'content_filter' then
+    return {}
+  end
+  local message = choice.message
   if type(message) ~= 'table' or type(message.content) ~= 'string' then
     return {}
   end
@@ -274,7 +289,8 @@ function M.parse_deepseek_alternatives(body)
   end
   local texts = {}
   for _, choice in ipairs(data.choices) do
-    if type(choice) == 'table' and type(choice.message) == 'table'
+    if type(choice) == 'table' and choice.finish_reason ~= 'content_filter'
+        and type(choice.message) == 'table'
         and type(choice.message.content) == 'string' then
       table.insert(texts, choice.message.content)
     end
@@ -297,13 +313,15 @@ end
 -- and registering them here -- the same escape hatch as on the Vim side.
 function M.family_handler(family_name)
   -- max_candidates_per_request makes the hybrid cost model visible: gemini
-  -- and deepseek deliver up to 8 alternatives in the SAME request; anthropic
+  -- and deepseek deliver up to 8 alternatives in the SAME request; each other family
   -- delivers 1, so every extra alternative there is one extra (lazy) request.
   local handlers = {
     gemini = { build_command = M.build_gemini_command, parse_response = M.parse_gemini_response,
       parse_alternatives = M.parse_gemini_alternatives, max_candidates_per_request = 8 },
     anthropic = { build_command = M.build_claude_command, parse_response = M.parse_claude_response,
       parse_alternatives = M.parse_claude_alternatives, max_candidates_per_request = 1 },
+    deftrouter = { build_command = M.build_deftrouter_command, parse_response = M.parse_deepseek_response,
+      parse_alternatives = M.parse_deepseek_alternatives, max_candidates_per_request = 1 },
     deepseek = { build_command = M.build_deepseek_command, parse_response = M.parse_deepseek_response,
       parse_alternatives = M.parse_deepseek_alternatives, max_candidates_per_request = 8 },
   }

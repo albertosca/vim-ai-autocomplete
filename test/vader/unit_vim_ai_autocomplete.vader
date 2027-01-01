@@ -549,6 +549,29 @@ Execute (UN-021d FamilyHandler: the "deepseek" family returns BuildDeepseekComma
   AssertEqual function('vim_ai_autocomplete#BuildDeepseekCommand'), handler.build_command
   AssertEqual function('vim_ai_autocomplete#ParseDeepseekResponse'), handler.parse_response
 
+Execute (Deftrouter sends only the chosen model and shared prompt for one candidate):
+  let handler = vim_ai_autocomplete#FamilyHandler('deftrouter')
+  let ctx = {'before': 'print("봄', 'after': '")'}
+  let cmd = handler.build_command(ctx, 'openai-gpt-5-4-mini', 'sample', 3)
+  AssertEqual 1, handler.max_candidates_per_request
+  Assert index(cmd, 'https://api.deftrouter.com/v1/chat/completions') >= 0
+  Assert index(cmd, 'Authorization: Bearer sample') >= 0
+  Assert index(cmd, 'Content-Type: application/json') >= 0
+  let messages = json_decode(vim_ai_autocomplete#BuildDeepseekRequest(ctx, 'other')).messages
+  AssertEqual {'model': 'openai-gpt-5-4-mini', 'messages': messages}, json_decode(cmd[-1])
+
+Execute (Deftrouter ignores malformed, filtered or reasoning-only replies):
+  let handler = vim_ai_autocomplete#FamilyHandler('deftrouter')
+  let ok = json_encode({'choices': [{'message': {'content': "one\n  two"}}]})
+  AssertEqual ['one', '  two'], handler.parse_response(ok)
+  AssertEqual [['one', '  two']], handler.parse_alternatives(ok)
+  for body in ['invalid', '{"choices":1}', '{"choices":[null]}', '{"choices":[{"message":{"content":[]}}]}',
+        \ '{"choices":[{"finish_reason":"content_filter","message":{"content":"partial"}}]}',
+        \ '{"choices":[{"message":{"reasoning_content":"hidden"}}]}']
+    AssertEqual [], handler.parse_response(body)
+    AssertEqual [], handler.parse_alternatives(body)
+  endfor
+
 Execute (UN-022 FamilyHandler: unknown family -> throws a clear exception):
   let threw = 0
   try

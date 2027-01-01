@@ -533,6 +533,15 @@ function! vim_ai_autocomplete#BuildGeminiCommand(context, model_id, api_key, ...
   return ['curl', '-s', '-X', 'POST', endpoint, '-H', 'Content-Type: application/json', '-d', body]
 endfunction
 
+" A routed model may reject DeepSeek's thinking option or a batch size.
+" Leave alternatives lazy so cycling requests the next completion.
+function! vim_ai_autocomplete#BuildDeftrouterCommand(context, model_id, api_key, ...) abort
+  let body = {'model': a:model_id, 'messages': [{'role': 'user', 'content': s:BuildFullPrompt(a:context)}]}
+  return ['curl', '-s', '-X', 'POST', 'https://api.deftrouter.com/v1/chat/completions',
+        \ '-H', 'Authorization: Bearer ' . a:api_key,
+        \ '-H', 'Content-Type: application/json', '-d', json_encode(body)]
+endfunction
+
 function! vim_ai_autocomplete#BuildDeepseekCommand(context, model_id, api_key, ...) abort
   let body = vim_ai_autocomplete#BuildDeepseekRequest(a:context, a:model_id, a:0 > 0 ? a:1 : 0)
   return ['curl', '-s', '-X', 'POST', 'https://api.deepseek.com/chat/completions',
@@ -562,13 +571,15 @@ endfunction
 " loaded), so every function really does exist by then.
 function! vim_ai_autocomplete#FamilyHandler(family) abort
   " max_candidates_per_request makes the hybrid cost model visible: gemini
-  " and deepseek deliver up to 8 alternatives in the SAME request; anthropic
+  " and deepseek deliver up to 8 alternatives in the SAME request; each other family
   " delivers 1, so every extra alternative there is one extra (lazy) request.
   let handlers = {
         \ 'gemini': {'build_command': function('vim_ai_autocomplete#BuildGeminiCommand'), 'parse_response': function('vim_ai_autocomplete#ParseGeminiResponse'),
         \   'parse_alternatives': function('vim_ai_autocomplete#ParseGeminiAlternatives'), 'max_candidates_per_request': 8},
         \ 'anthropic': {'build_command': function('vim_ai_autocomplete#BuildClaudeCommand'), 'parse_response': function('vim_ai_autocomplete#ParseClaudeResponse'),
         \   'parse_alternatives': function('vim_ai_autocomplete#ParseClaudeAlternatives'), 'max_candidates_per_request': 1},
+        \ 'deftrouter': {'build_command': function('vim_ai_autocomplete#BuildDeftrouterCommand'), 'parse_response': function('vim_ai_autocomplete#ParseDeepseekResponse'),
+        \   'parse_alternatives': function('vim_ai_autocomplete#ParseDeepseekAlternatives'), 'max_candidates_per_request': 1},
         \ 'deepseek': {'build_command': function('vim_ai_autocomplete#BuildDeepseekCommand'), 'parse_response': function('vim_ai_autocomplete#ParseDeepseekResponse'),
         \   'parse_alternatives': function('vim_ai_autocomplete#ParseDeepseekAlternatives'), 'max_candidates_per_request': 8},
         \ }
@@ -691,7 +702,9 @@ function! vim_ai_autocomplete#ParseDeepseekResponse(body) abort
   catch
     return []
   endtry
-  if type(data) != v:t_dict || !has_key(data, 'choices') || empty(data.choices)
+  if type(data) != v:t_dict || type(get(data, 'choices', v:null)) != v:t_list
+        \ || empty(data.choices) || type(data.choices[0]) != v:t_dict
+        \ || get(data.choices[0], 'finish_reason', '') is# 'content_filter'
     return []
   endif
   let message = get(data.choices[0], 'message', v:null)
@@ -755,7 +768,10 @@ function! vim_ai_autocomplete#ParseDeepseekAlternatives(body) abort
   endif
   let texts = []
   for choice in data.choices
-    let message = type(choice) == v:t_dict ? get(choice, 'message', v:null) : v:null
+    if type(choice) != v:t_dict || get(choice, 'finish_reason', '') is# 'content_filter'
+      continue
+    endif
+    let message = get(choice, 'message', v:null)
     if type(message) == v:t_dict && type(get(message, 'content', v:null)) == v:t_string
       call add(texts, message.content)
     endif
